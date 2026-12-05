@@ -23,7 +23,7 @@ export function openingKeys() {
   };
 }
 
-export function workbench(t, { extended = false } = {}) {
+export function workbench(t, { extended = false, sizeProtection = undefined, transportCeiling = 4 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'clinic-relay-test-'));
   const database = join(root, 'relay.sqlite');
   const certs = localCertificates(root, { extended });
@@ -31,7 +31,7 @@ export function workbench(t, { extended = false } = {}) {
   const fingerprint = Object.fromEntries(Object.entries(certs)
     .map(([name, material]) => [name, certificateFingerprint(material.cert)]));
   let at = NOW;
-  let relay = createRelay({ database, clock: () => at });
+  let relay = createRelay({ database, clock: () => at, transportCeiling });
   let network;
   const errors = [];
   relay.admin.enrol({ operator: 'lab', institution: 'central-lab', role: 'sender', fingerprint: fingerprint.sender });
@@ -46,6 +46,7 @@ export function workbench(t, { extended = false } = {}) {
   const route = relay.admin.create({
     route: ROUTE, sender: 'lab', recipient: 'board', purpose: 'review',
     sealingKey: key.publicKey, maxLifetimeMs: 90_000, enabled: true,
+    ...(sizeProtection === undefined ? {} : { sizeProtection }),
   });
   t.after(async () => {
     if (network) {
@@ -55,14 +56,13 @@ export function workbench(t, { extended = false } = {}) {
     rmSync(root, { recursive: true, force: true });
   });
   return {
-    root, certs, fingerprint, database, route, key, errors,
+    root, certs, fingerprint, database, route, key, errors, sizeProtection,
     get relay() { return relay; },
     moveTime(value) { at = value; },
     capsule(input = {}) {
       return seal(input.bytes ?? OUTBOX, input.route ?? route,
         { request: input.request ?? id(), expires: input.expires ?? NOW + 75_000 });
-    },
-    deposit(value) {
+    },    deposit(value) {
       return relay.deposit(fingerprint.sender, value).delivery;
     },
     async network(wrap = (value) => value) {
